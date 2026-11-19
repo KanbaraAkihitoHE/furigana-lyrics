@@ -1,0 +1,9 @@
+# 统一换行符，避免 Windows/Linux 来回改
+* text=auto eol=lf
+
+# Windows 脚本保持 CRLF
+*.bat text eol=crlf
+
+# 二进制
+*.png binary
+*.pdf binary

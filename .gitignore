@@ -1,0 +1,32 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---- 本地配置（含密钥 / 个人路径，绝不提交）----
+ai_config.json
+settings.json
+char_map.json
+启动错误.log
+
+# ---- 运行时缓存与依赖 ----
+cache/
+vendor/
+_build/
+build/
+dist/
+*.spec
+
+# ---- 生成结果（歌词与成品，别提交）----
+标注版/
+*.假名.html
+*.假名.pdf
+*.注音校对.txt
+*.标注.json
+
+# ---- 系统杂项 ----
+.DS_Store
+Thumbs.db
+desktop.ini
