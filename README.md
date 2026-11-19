@@ -38,7 +38,7 @@ Chinese translation lines are detected and dropped automatically.
 需要 Python 3.8+（推荐 3.10+）。
 
 ```bash
-git clone https://github.com/<your-name>/furigana-lyrics.git
+git clone https://github.com/KanbaraAkihitoHE/furigana-lyrics.git
 cd furigana-lyrics
 pip install -r requirements.txt
 ```
