@@ -28,10 +28,10 @@ CACHE_DIR = os.path.join(HERE, "cache")
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"}
 MIN_SIM = 0.85
-MAX_CANDIDATES = 5
+MAX_CANDIDATES = 3
 
 
-def _get(url, timeout=25):
+def _get(url, timeout=10):
     req = urllib.request.Request(url, headers=UA)
     return urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8", "replace")
 

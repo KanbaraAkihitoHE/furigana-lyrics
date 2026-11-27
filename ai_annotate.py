@@ -65,7 +65,7 @@ def is_ready(cfg):
 # --------------------------------------------------------------------------
 # HTTP
 # --------------------------------------------------------------------------
-def chat(cfg, messages, timeout=90, retries=2):
+def chat(cfg, messages, timeout=30, retries=1):
     url = cfg["base_url"].rstrip("/")
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"

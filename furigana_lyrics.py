@@ -231,7 +231,7 @@ def _norm_for_cmp(s):
 
 
 def dedupe_latin_lines(blocks, ann):
-    """删掉「日文行的英文罗马字重复行」，如 ららら / LaLaLa"""
+    """删掉「日文行的英文罗马字重复行」，如 ぴぴぴぴぅ / PiPiPiPiPi"""
     jp_idx = [i for i, b in enumerate(blocks) if b["type"] == "jp"]
     if len(jp_idx) < 2:
         return blocks, 0
@@ -705,7 +705,7 @@ def html_to_pdf(html_path, pdf_path):
     cmd = [exe, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
            "--virtual-time-budget=3000", "--print-to-pdf=" + os.path.abspath(pdf_path), url]
     try:
-        subprocess.run(cmd, timeout=180, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(cmd, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as e:
         return False, "调用浏览器失败：%s" % e
     if os.path.exists(pdf_path) and os.path.getsize(pdf_path) > 0:
@@ -716,6 +716,31 @@ def html_to_pdf(html_path, pdf_path):
 # --------------------------------------------------------------------------
 # 主流程
 # --------------------------------------------------------------------------
+def _capped(fn, seconds, log=None, label="步骤"):
+    """在 daemon 线程里跑 fn，超时就放弃（防止网络卡死整个界面）"""
+    import queue as _q
+    import threading as _th
+    box = _q.Queue()
+
+    def run():
+        try:
+            box.put((True, fn()))
+        except Exception as e:                       # noqa: BLE001
+            box.put((False, e))
+
+    th = _th.Thread(target=run, daemon=True)
+    th.start()
+    th.join(seconds)
+    if th.is_alive():
+        if log:
+            log("%s超时（%d 秒），已跳过" % (label, seconds))
+        return False, None
+    ok, val = box.get()
+    if not ok:
+        raise val
+    return True, val
+
+
 def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
             out_dir=None, mode="auto", verbose=False, gothic=False,
             compact=False, use_ai=False, ai_cfg=None, log=None, use_site=None,
@@ -727,6 +752,8 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
         enc, src_name = "剪贴板", (stem or "粘贴歌词") + ".txt"
     if use_site is None:
         use_site = bool(load_settings().get("site", False))
+    if log:
+        log("解析歌词…")
     ai_ready0 = bool(use_ai and ai_annotate is not None and ai_cfg and ai_annotate.is_ready(ai_cfg))
     text = normalize_japanese(text)
     bad_chars = sorted({ch for ch in text if not ch.isspace() and not _jp_char_ok(ch)})
@@ -800,7 +827,11 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
         try:
             if log:
                 log("AI 初标中…")
-            ai1 = ai_annotate.annotate(lines, tokens_by_line, ai_cfg, log=log)
+            ok, ai1 = _capped(
+                lambda: ai_annotate.annotate(lines, tokens_by_line, ai_cfg, log=log),
+                120, log, "AI 初标")
+            if not ok:
+                raise RuntimeError("AI 初标超时")
             disputes = []
             for key in sorted(local_pairs):
                 surf = key[1]
@@ -830,7 +861,13 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
     # ---------- ② 站点读音交叉验证 ----------
     if use_site and ruby_site is not None:
         try:
-            site = ruby_site.match_song(base, lines, tokens_by_line, log=log)
+            if log:
+                log("站点交叉验证…")
+            ok, site = _capped(
+                lambda: ruby_site.match_song(base, lines, tokens_by_line, log=log),
+                45, log, "站点交叉验证")
+            if not ok:
+                site = None
         except Exception as e:
             site = None
             if log:
@@ -892,6 +929,8 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
         overrides.update(manual)
         notes.append("人工修订 %d 处" % len(manual))
 
+    if log:
+        log("排版生成 HTML…")
     html_path = os.path.join(out_dir, base + ".假名.html")
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(build_html(blocks, ann, title, show_zh, gothic, compact, overrides))
@@ -922,6 +961,8 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
     pdf_path = None
     if make_pdf:
         pdf_path = os.path.join(out_dir, base + ".假名.pdf")
+        if log:
+            log("打印 PDF…")
         ok, m = html_to_pdf(html_path, pdf_path)
         msgs.append(("PDF → %s" % pdf_path) if ok else m)
 
