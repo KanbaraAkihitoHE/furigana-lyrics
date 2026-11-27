@@ -756,18 +756,33 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
         log("解析歌词…")
     ai_ready0 = bool(use_ai and ai_annotate is not None and ai_cfg and ai_annotate.is_ready(ai_cfg))
     text = normalize_japanese(text)
-    bad_chars = sorted({ch for ch in text if not ch.isspace() and not _jp_char_ok(ch)})
+    blocks = parse_lines(text, mode)
+
+    # 只在「会被保留的日文行」里找非日文字符（中文翻译行里的简体字不用管）
+    jp_only = "".join(b["text"] for b in blocks if b["type"] == "jp")
+    bad_chars = sorted({ch for ch in jp_only if not ch.isspace() and not _jp_char_ok(ch)})
     if bad_chars and ai_ready0:
-        learned = ai_annotate.learn_kanji_map(bad_chars, ai_cfg)
-        learned = {k: v for k, v in learned.items() if not _jp_char_ok(k) and _jp_char_ok(v)}
+        if log:
+            log("识别非日文字符 %d 个…" % len(bad_chars))
+        learned = {}
+        try:
+            ok, learned = _capped(
+                lambda: ai_annotate.learn_kanji_map(bad_chars[:20], ai_cfg),
+                25, log, "识别非日文字符")
+            if not ok:
+                learned = {}
+        except Exception:
+            learned = {}
+        learned = {k: v for k, v in (learned or {}).items()
+                   if not _jp_char_ok(k) and _jp_char_ok(v)}
         if learned:
             S2JP.update(learned)
             cm = load_char_map()
             cm.update(learned)
             save_char_map(cm)
             text = normalize_japanese(text)
+            blocks = parse_lines(text, mode)
             notes.append("自动识别简体字 %d 个" % len(learned))
-    blocks = parse_lines(text, mode)
     ann = Annotator()
     blocks, dropped = dedupe_latin_lines(blocks, ann)
 
