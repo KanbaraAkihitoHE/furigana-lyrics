@@ -154,6 +154,8 @@ JUUKUJIKUN = {
     "上手": "じょうず", "下手": "へた", "相撲": "すもう", "土産": "みやげ",
     "従兄弟": "いとこ", "息子": "むすこ", "娘": "むすめ", "生憎": "あいにく",
     "久しぶり": "ひさしぶり", "今度": "こんど", "本当": "ほんとう", "一緒": "いっしょ",
+    "僕等": "ぼくら", "僕達": "ぼくたち", "僕ら": "ぼくら", "君等": "きみら", "俺等": "おれら",
+    "彼等": "かれら", "私達": "わたしたち", "俺達": "おれたち", "君達": "きみたち",
 }
 
 
@@ -409,8 +411,12 @@ class Annotator:
                     # ② 相邻汉字读音相同则合并（避免 二(ふたり)人(ふたり)）
                     k = i + 1
                     while k < len(toks) and all(has_cjk(c) for c in toks[k].surface):
-                        if self._tok_reading(toks[k], line_no, overrides, word_over) == rd:
+                        rd2 = self._tok_reading(toks[k], line_no, overrides, word_over)
+                        # 同音，或后词读音是「前词读音 + 送假名」式延伸（僕ぼく + 等ぼくら → 僕等ぼくら）
+                        if rd2 == rd or (rd2 and rd and rd2.startswith(rd) and len(rd2) > len(rd)):
                             surf += toks[k].surface
+                            if len(rd2 or "") > len(rd or ""):
+                                rd = rd2
                             k += 1
                         else:
                             break
@@ -592,6 +598,20 @@ def write_override_template(path, lines, ann, local_pairs, word_over):
         body.append("# （本曲没有检测到常见多音字）")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(body) + "\n")
+
+
+def missing_kanji_tokens(ann, lines, overrides):
+    """返回 [(行号, 词)]：这些含汉字的词渲染出来没有 ruby"""
+    out = []
+    for i, ln in enumerate(lines, 1):
+        for tok in ann.tk.tokenize(ln):
+            s = tok.surface
+            if not s or not has_cjk(s):
+                continue
+            rd = overrides.get((i, s)) or tok.reading
+            if "<ruby>" not in ann.token_html(s, rd):
+                out.append((i, s))
+    return out
 
 
 def validate_readings(local_pairs, overrides, lines):
@@ -1026,6 +1046,31 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
         overrides.update(manual)
         notes.append("人工修订 %d 处" % len(manual))
 
+    # 漏标兜底：渲染前先找没有 ruby 的汉字，能补就补
+    missing = missing_kanji_tokens(ann, lines, overrides)
+    if missing and ai_ready:
+        if log:
+            log("补标未注音的词 %d 个…" % len(missing))
+        try:
+            ok, filled = _capped(
+                lambda: ai_annotate.fill_readings(lines, missing, ai_cfg),
+                60, log, "补标未注音")
+            applied = 0
+            for ln, w, rd in (filled or []):
+                if (ln, w) in [(m[0], m[1]) for m in missing]:
+                    overrides[(ln, w)] = rd
+                    applied += 1
+            if applied:
+                notes.append("自动补标 %d 处" % applied)
+                for r in rows:
+                    if r.get("conf") == "未收录" and (r["line"], r["word"]) in overrides:
+                        r["conf"] = "AI补标"
+        except Exception:
+            pass
+        missing = missing_kanji_tokens(ann, lines, overrides)
+    if missing:
+        notes.append("未注音汉字 %d 处（见报告）" % len(missing))
+
     suspicious = validate_readings(local_pairs, overrides, lines)
     if suspicious:
         notes.append("自动校验：%d 处可疑（见报告）" % len(suspicious))
@@ -1058,6 +1103,11 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
                 for s in suspicious:
                     f.write("  第 %d 行  %s：%s（%s；词典 %s）\n" % (
                         s["line"], s["word"], s["reading"], s["reason"], s["local"]))
+        if missing:
+            with open(rp, "a", encoding="utf-8") as f:
+                f.write("\n⑥ 未注音的词（%d 处，建议人工补）\n" % len(missing))
+                for ln, w in missing[:40]:
+                    f.write("  第 %d 行  %s\n" % (ln, w))
         msgs.append("校对报告 → %s" % rp)
     elif os.path.exists(rp):
         try:

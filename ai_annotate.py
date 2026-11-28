@@ -338,3 +338,52 @@ def learn_kanji_map(chars, cfg):
             if len(k) == 1 and len(v) == 1 and v != k:
                 out[k] = v
     return out
+
+
+PROMPT_FILL = """下面每行是「行号. 句子」和「需要注音的词语」。请给出这些词在该句语境中的假名读音（平假名）。
+
+只输出 JSON 数组，例如：
+[{"i": 1, "word": "髙", "reading": "たか"}]
+
+不要解释、不要代码块标记。
+
+%s"""
+
+
+def fill_readings(lines, items, cfg):
+    """给未注音的词语补读音：返回 [(行号, 词, 读音)]"""
+    if not items:
+        return []
+    rows = []
+    for ln, w in items:
+        rows.append("%d. %s\n   ← %s" % (ln, lines[ln - 1], w))
+    try:
+        ans = chat(cfg, [{"role": "system", "content": SYS},
+                         {"role": "user", "content": PROMPT_FILL % "\n".join(rows)}])
+    except Exception:
+        return []
+    txt = (ans or "").strip()
+    if txt.startswith("```"):
+        txt = txt.strip("`")
+        txt = txt[txt.find("["):]
+    i, j = txt.find("["), txt.rfind("]")
+    if i < 0 or j < 0:
+        return []
+    try:
+        arr = json.loads(txt[i:j + 1])
+    except Exception:
+        return []
+    out = []
+    for it in arr:
+        try:
+            ln = int(it.get("i"))
+            w = str(it.get("word", "")).strip()
+            rd = str(it.get("reading", "")).strip()
+        except Exception:
+            continue
+        if not w or not rd:
+            continue
+        if any(not (0x3041 <= ord(c) <= 0x3096 or c == "\u30fc") for c in rd):
+            continue
+        out.append((ln, w, rd))
+    return out
