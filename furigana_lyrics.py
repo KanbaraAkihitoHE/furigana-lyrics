@@ -146,6 +146,17 @@ def split_inline_furigana(line):
     return RE_INLINE_FURI.sub(repl, line), pairs
 
 
+# 常见熟字訓（词典可能拆开或读错，这里兜底）
+JUUKUJIKUN = {
+    "二人": "ふたり", "一人": "ひとり", "今日": "きょう", "明日": "あした",
+    "昨日": "きのう", "一昨日": "おととい", "今朝": "けさ", "今年": "ことし",
+    "去年": "きょねん", "大人": "おとな", "田舎": "いなか", "眼鏡": "めがね",
+    "上手": "じょうず", "下手": "へた", "相撲": "すもう", "土産": "みやげ",
+    "従兄弟": "いとこ", "息子": "むすこ", "娘": "むすめ", "生憎": "あいにく",
+    "久しぶり": "ひさしぶり", "今度": "こんど", "本当": "ほんとう", "一緒": "いっしょ",
+}
+
+
 ROMAJI_MAP = {
     "あ": "a", "い": "i", "う": "u", "え": "e", "お": "o",
     "か": "ka", "き": "ki", "く": "ku", "け": "ke", "こ": "ko",
@@ -342,23 +353,70 @@ class Annotator:
                 html.escape(prefix), html.escape(s), html.escape(r), html.escape(suffix))
         return esc
 
+    def _tok_reading(self, tok, line_no, overrides, word_over):
+        surf = tok.surface
+        if word_over and surf in word_over:
+            return word_over[surf]
+        if overrides and line_no is not None:
+            v = overrides.get((line_no, surf))
+            if v:
+                return v
+        return tok.reading
+
+    def _tok_reading(self, tok, line_no, overrides, word_over):
+        surf = tok.surface
+        if word_over and surf in word_over:
+            return word_over[surf]
+        if overrides and line_no is not None:
+            v = overrides.get((line_no, surf))
+            if v:
+                return v
+        return tok.reading
+
     def line_html(self, text, line_no=None, overrides=None, word_over=None):
+        toks = [x for x in self.tk.tokenize(text) if x.surface]
         out = []
-        for tok in self.tk.tokenize(text):
+        i = 0
+        while i < len(toks):
+            tok = toks[i]
             surf = tok.surface
-            if not surf:
-                continue
             if surf.isspace():
                 out.append(html.escape(surf))
+                i += 1
                 continue
-            rd = tok.reading
-            if word_over and surf in word_over:          # 人工指定优先级最高
-                rd = word_over[surf]
-            elif overrides and line_no is not None:
-                key = (line_no, surf)
-                if key in overrides:
-                    rd = overrides[key]
+            rd = self._tok_reading(tok, line_no, overrides, word_over)
+
+            # ① 熟字訓：相邻汉字 token 合起来是固定词时，用固定读音
+            if all(has_cjk(c) for c in surf):
+                acc, best = surf, None
+                for k in range(i + 1, min(i + 3, len(toks))):
+                    if not all(has_cjk(c) for c in toks[k].surface):
+                        break
+                    acc += toks[k].surface
+                    if acc in JUUKUJIKUN:
+                        best = (k, acc)
+                if best:
+                    k, acc = best
+                    fixed = None
+                    if overrides and line_no is not None:
+                        fixed = overrides.get((line_no, acc))
+                    if not fixed and word_over:
+                        fixed = word_over.get(acc)
+                    rd = fixed or JUUKUJIKUN[acc]
+                    surf = acc
+                    i = k
+                else:
+                    # ② 相邻汉字读音相同则合并（避免 二(ふたり)人(ふたり)）
+                    k = i + 1
+                    while k < len(toks) and all(has_cjk(c) for c in toks[k].surface):
+                        if self._tok_reading(toks[k], line_no, overrides, word_over) == rd:
+                            surf += toks[k].surface
+                            k += 1
+                        else:
+                            break
+                    i = k - 1
             out.append(self.token_html(surf, rd))
+            i += 1
         return "".join(out)
 
     def line_tokens(self, text):
@@ -534,6 +592,30 @@ def write_override_template(path, lines, ann, local_pairs, word_over):
         body.append("# （本曲没有检测到常见多音字）")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(body) + "\n")
+
+
+def validate_readings(local_pairs, overrides, lines):
+    """对最终读音做一轮体检，挑出明显不对劲的，写进报告"""
+    issues = []
+    for (ln, surf), base in local_pairs.items():
+        rd = overrides.get((ln, surf)) or base
+        if not rd:
+            continue
+        hira = kata_to_hira(rd)
+        if not hira:
+            continue
+        n_k = sum(1 for c in surf if has_cjk(c))
+        reason = ""
+        if any(not (0x3041 <= ord(c) <= 0x3096 or c == "\u30fc") for c in hira):
+            reason = "读音含非假名字符"
+        elif n_k >= 2 and len(hira) < n_k:
+            reason = "读音偏短"
+        elif n_k == 1 and len(hira) >= 7:
+            reason = "单字读音过长"
+        if reason:
+            issues.append({"line": ln, "word": surf, "reading": rd,
+                           "local": kata_to_hira(base or ""), "reason": reason})
+    return issues
 
 
 def write_report(path, rows, stats, site_rows=None):
@@ -944,6 +1026,10 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
         overrides.update(manual)
         notes.append("人工修订 %d 处" % len(manual))
 
+    suspicious = validate_readings(local_pairs, overrides, lines)
+    if suspicious:
+        notes.append("自动校验：%d 处可疑（见报告）" % len(suspicious))
+
     if log:
         log("排版生成 HTML…")
     html_path = os.path.join(out_dir, base + ".假名.html")
@@ -962,10 +1048,16 @@ def convert(txt_path=None, title="", show_zh=False, make_pdf=True,
     msgs += ["HTML → %s" % html_path] + notes
 
     rp = os.path.join(out_dir, base + ".注音校对.txt")
-    if rows or (site_info and site_keys):
+    if rows or (site_info and site_keys) or suspicious:
         stats = "含汉字的词 %d 个；AI 改写 %d 处；站点采纳 %d 处" % (
             len(rows), sum(1 for r in rows if r["changed"]), len(site_keys))
         write_report(rp, rows, stats, adopted_rows if site_info else None)
+        if suspicious:
+            with open(rp, "a", encoding="utf-8") as f:
+                f.write("\n⑤ 自动校验可疑项（%d 处，建议人工过一眼）\n" % len(suspicious))
+                for s in suspicious:
+                    f.write("  第 %d 行  %s：%s（%s；词典 %s）\n" % (
+                        s["line"], s["word"], s["reading"], s["reason"], s["local"]))
         msgs.append("校对报告 → %s" % rp)
     elif os.path.exists(rp):
         try:
@@ -1127,6 +1219,8 @@ S2JP = {
     "场": "場", "爱": "愛", "梦": "夢", "觉": "覚", "记": "記", "话": "話", "过": "過",
     "还": "還", "这": "這", "备": "備", "极": "極", "机": "機", "电": "電", "东": "東",
     "车": "車", "长": "長", "复": "復", "导": "導", "岁": "歳", "师": "師", "战": "戦",
+    "远": "遠", "强": "強", "银": "銀", "钱": "銭", "张": "張", "岛": "島", "响": "響",
+    "园": "園", "业": "業", "树": "樹", "旧": "旧", "归": "帰", "兰": "蘭",
     "给": "給", "络": "絡", "统": "統", "绝": "絶", "绩": "績", "绪": "緒", "维": "維",
     "绿": "緑", "缓": "緩", "编": "編", "缘": "縁", "网": "網", "罗": "羅", "罚": "罰",
     "义": "義", "习": "習", "书": "書", "买": "買", "亲": "親", "亿": "億", "仅": "僅",
@@ -1156,6 +1250,11 @@ S2JP = {
 
 # 繁体 → 日文新字体（只收「和日文写法不同」的常用字）
 T2JP = {
+    "當": "当", "獨": "独", "體": "体", "內": "内", "步": "歩", "每": "毎", "黑": "黒",
+    "聲": "声", "萬": "万", "覺": "覚", "專": "専", "傳": "伝", "兩": "両", "壞": "壊",
+    "壯": "壮", "壽": "寿", "奧": "奥", "姬": "姫", "實": "実", "廳": "庁", "斷": "断",
+    "淺": "浅", "淨": "浄", "爭": "争", "眞": "真", "莊": "荘", "號": "号", "覽": "覧",
+    "讚": "賛", "與": "与", "戶": "戸", "亞": "亜", "寬": "寛", "郞": "郎", "卽": "即",
     "說": "説", "説": "説", "戰": "戦", "關": "関", "廣": "広", "變": "変", "單": "単",
     "對": "対", "發": "発", "總": "総", "經": "経", "續": "続", "龍": "竜", "顏": "顔",
     "讓": "譲", "讀": "読", "寫": "写", "聽": "聴", "鐵": "鉄", "驛": "駅", "價": "価",
@@ -1223,18 +1322,14 @@ except Exception:
 
 
 def normalize_japanese(text):
-    """把混进来的简体/繁体字换成日文写法（只处理非日文字符）"""
+    """把混进来的简体/繁体字换成日文写法（T2JP 无条件查，S2JP 只查非日文字符）"""
     if not text:
-        return text
-    bad = [ch for ch in text if not ch.isspace() and not _jp_char_ok(ch)]
-    if not bad:
         return text
     out = []
     for ch in text:
-        if not _jp_char_ok(ch):          # 只替换「日文里没有」的字
+        if not _jp_char_ok(ch):
             ch = S2JP.get(ch, ch)
-            if not _jp_char_ok(ch):
-                ch = T2JP.get(ch, ch)
+        ch = T2JP.get(ch, ch)
         out.append(ch)
     return "".join(out)
 
