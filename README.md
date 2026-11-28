@@ -61,6 +61,9 @@ python furigana_lyrics.py -i ./lyrics --pdf --workers 3
 
 # 只预览（打印带 ruby 的纯文本）
 python furigana_lyrics.py -i song.txt --print
+
+# 直接从歌词链接抓取（ikuina.com）
+python furigana_lyrics.py -i https://ikuina.com/lyrics/azusa/i-wish-azusa --pdf
 ```
 
 ### 图形界面
@@ -73,7 +76,8 @@ Windows 下也可以直接双击 `启动.bat`（出错会弹窗并写 `启动错
 
 界面里有：
 
-- **粘贴生成…**：把音乐平台「复制歌词」的内容整段粘进去，自动去掉标题/作词/作曲
+- **粘贴生成…**：把音乐平台「复制歌词」的内容整段粘进去，自动去掉标题/作词/作曲；
+  也可以直接粘歌词页链接（ikuina）自动抓取正文
 - **生成 / 仅预览 / 批量转换…**
 - **修订读音…**：逐词改读音
 - **使用说明**：内置帮助

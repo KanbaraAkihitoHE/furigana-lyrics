@@ -254,3 +254,34 @@ def match_song(title, lines, tokens_by_line, log=None):
         log("UtaTen 命中：相似度 %.3f，可覆盖 %d/%d 个词" %
             (best["similarity"], matched, total))
     return result
+
+
+# --------------------------------------------------------------------------
+# ikuina.com 歌词抓取（按链接）
+# --------------------------------------------------------------------------
+def fetch_lyrics(url, timeout=15):
+    """抓取 ikuina 歌词页：返回 {"title","artist","text"}"""
+    html = _get(url, timeout=timeout)
+    m = re.search(r"<h1[^>]*>(.*?)</h1>", html, re.S)
+    head = H.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else ""
+    title, artist = head, ""
+    for sep in ("\u2013", " - ", "\u2014"):
+        if sep in head:
+            a, b = head.split(sep, 1)
+            title, artist = a.strip(), b.strip()
+            break
+    start = html.find("<h1")
+    end = html.find("\u4eba\u6c17\u306e\u65b0\u7740\u6b4c\u8a5e", start)
+    seg = html[start:end if end > start else len(html)]
+    parts = []
+    for p_ in re.findall(r"<p[^>]*>(.*?)</p>", seg, re.S):
+        s = re.sub(r"<br\s*/?>", "\n", p_)
+        s = re.sub(r"<[^>]+>", "", s)
+        s = H.unescape(s).strip()
+        if s:
+            parts.append(s)
+    if not artist:
+        m2 = re.search(r"/lyrics/([^/]+)/", url)
+        if m2:
+            artist = m2.group(1)
+    return {"title": title, "artist": artist, "text": "\n".join(parts)}

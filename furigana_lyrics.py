@@ -1795,9 +1795,36 @@ def run_gui():
                 root.after(0, apply)
             threading.Thread(target=work, daemon=True).start()
 
+        def is_url(s):
+            s = (s or "").strip()
+            return s.startswith("http://") or s.startswith("https://")
+
+        def fill_from_url(url):
+            v_status.set("从链接抓取歌词…")
+
+            def work():
+                try:
+                    got = ruby_site.fetch_lyrics(url.strip().split()[0])
+                except Exception as e:
+                    root.after(0, lambda: v_status.set("抓取失败：%s" % e))
+                    return
+
+                def apply():
+                    box.delete("1.0", "end")
+                    box.insert("end", got.get("text", ""))
+                    if got.get("title") and not state["touched"]:
+                        v_title2.set(got["title"])
+                    v_status.set("已抓取：%s" % (got.get("title") or url))
+                root.after(0, apply)
+            threading.Thread(target=work, daemon=True).start()
+
         def refresh_title(event=None):
+            raw = box.get("1.0", "end")
+            if ruby_site is not None and is_url(raw):
+                fill_from_url(raw)
+                return
             try:
-                ttl, _ = parse_pasted(box.get("1.0", "end"))
+                ttl, _ = parse_pasted(raw)
             except Exception:
                 ttl = ""
             if ttl and not state["touched"]:
@@ -1810,6 +1837,17 @@ def run_gui():
 
         def go():
             raw = box.get("1.0", "end")
+            if ruby_site is not None and is_url(raw):
+                try:
+                    got = ruby_site.fetch_lyrics(raw.strip().split()[0])
+                except Exception as e:
+                    messagebox.showerror("抓取失败", str(e))
+                    return
+                raw = got.get("text", "")
+                box.delete("1.0", "end")
+                box.insert("end", raw)
+                if got.get("title") and not state["touched"]:
+                    v_title2.set(got["title"])
             ttl, body = parse_pasted(raw)
             ttl = v_title2.get().strip() or ttl
             if not ttl:
@@ -1917,6 +1955,23 @@ def main():
         cfg["api_key"] = args.api_key
 
     # ---- 批量：目录 ----
+    if args.input.startswith("http://") or args.input.startswith("https://"):
+        if ruby_site is None:
+            print("缺少 ruby_site.py，无法抓取链接。")
+            return
+        got = ruby_site.fetch_lyrics(args.input)
+        title = args.title or got.get("title") or "lyrics"
+        print("已抓取：%s（%s）" % (title, got.get("artist", "")))
+        html_path, pdf_path, msgs = convert(
+            text=got.get("text", ""), stem=title, title=title, out_dir=args.out,
+            mode=args.mode, verbose=args.print, gothic=args.gothic,
+            compact=args.compact, make_pdf=not args.no_pdf,
+            use_ai=args.ai, ai_cfg=cfg, log=print,
+            use_site=True if args.site else (False if args.no_site else None))
+        for m in msgs:
+            print(m)
+        return
+
     if os.path.isdir(args.input):
         t0 = time.time()
         res, out_root = convert_batch(
