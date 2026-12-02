@@ -26,6 +26,7 @@ import subprocess
 import threading
 import webbrowser
 import traceback
+import unicodedata
 
 FROZEN = getattr(sys, "frozen", False)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1371,10 +1372,25 @@ except Exception:
     pass
 
 
+def _fold_compat(text):
+    """康熙部首/兼容汉字（⼆⼈）折成普通汉字（二人）"""
+    if not any(0x2E80 <= ord(c) <= 0x2FDF or 0xF900 <= ord(c) <= 0xFAFF for c in text):
+        return text
+    out = []
+    for c in text:
+        o = ord(c)
+        if 0x2E80 <= o <= 0x2FDF or 0xF900 <= o <= 0xFAFF:
+            out.append(unicodedata.normalize("NFKC", c))
+        else:
+            out.append(c)
+    return "".join(out)
+
+
 def normalize_japanese(text):
     """把混进来的简体/繁体字换成日文写法（T2JP 无条件查，S2JP 只查非日文字符）"""
     if not text:
         return text
+    text = _fold_compat(text)
     out = []
     for ch in text:
         if not _jp_char_ok(ch):
